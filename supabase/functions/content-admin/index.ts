@@ -69,6 +69,19 @@ async function rows(table:string) {
   }
   return out;
 }
+async function pagedRows(table:string, columns:string, orderColumn:string) {
+  const out:any[]=[];
+  const size=500;
+  for(let start=0;;start+=size) {
+    const {data,error}=await supabase.from(table).select(columns)
+      .order(orderColumn,{ascending:true}).range(start,start+size-1);
+    if(error) throw error;
+    out.push(...(data||[]));
+    if(!data || data.length<size) break;
+  }
+  return out;
+}
+
 async function dashboard(summaryOnly = false) {
   const [l,s,c]=await Promise.all([rows("academic_levels"),rows("academic_subjects"),rows("academic_courses")]);
   if (summaryOnly) {
@@ -498,21 +511,103 @@ async function questionHistory(auth:any) {
 
 async function listStudents(auth:any) {
   requirePermission(auth, "students.read");
-  const {data,error}=await supabase.from("app_student_profiles")
-    .select("user_id,username,display_name,level_id,approval_status,role,created_at,last_telegram_login_at,telegram_id,academic_levels(name)")
-    .eq("role","student").order("created_at",{ascending:false}).limit(500);
-  if(error)throw error;
-  return {students:(data||[]).map((row:any)=>({
-    userId:row.user_id,
-    username:row.username,
-    displayName:row.display_name,
-    levelId:row.level_id,
-    levelName:Array.isArray(row.academic_levels)?row.academic_levels[0]?.name:row.academic_levels?.name,
-    approvalStatus:row.approval_status,
-    createdAt:row.created_at,
-    lastTelegramLoginAt:row.last_telegram_login_at,
-    telegramLinked:row.telegram_id!=null,
-  }))};
+
+  // Load the complete student directory in bounded pages; the former limit(500)
+  // silently omitted older accounts once the platform grew beyond 500 students.
+  const pageSize=500, profiles:any[]=[];
+  for(let offset=0;;offset+=pageSize) {
+    const {data:page,error}=await supabase.from("app_student_profiles")
+      .select("user_id,username,display_name,level_id,approval_status,role,created_at,last_telegram_login_at,telegram_id,academic_levels(name)")
+      .eq("role","student").order("created_at",{ascending:false})
+      .range(offset,offset+pageSize-1);
+    if(error) throw error;
+    profiles.push(...(page||[]));
+    if(!page || page.length<pageSize) break;
+  }
+
+  // Attempts were historically stored by Telegram ID and are now also supported
+  // by user_id. Read both sources so linked accounts do not hide their old history.
+  const [legacyAttempts,platformAttempts]=await Promise.all([
+    pagedRows("student_attempts","id,telegram_id,status,started_at","id"),
+    pagedRows("app_student_attempts","id,user_id,status,started_at","id"),
+  ]);
+
+  const userByTelegram=new Map<string,string>();
+  for(const profile of profiles) {
+    if(profile.telegram_id!=null) userByTelegram.set(String(profile.telegram_id),String(profile.user_id));
+  }
+
+  // De-duplicate by attempt UUID in case a record was copied during account migration.
+  const attemptsById=new Map<string,{userId:string|null,status:string,startedAt:string|null}>();
+  const recordAttempt=(row:any,userId:string|null)=>{
+    const id=String(row?.id||"");
+    if(!id) return;
+    const existing=attemptsById.get(id);
+    if(existing) {
+      if(!existing.userId && userId) existing.userId=userId;
+      return;
+    }
+    attemptsById.set(id,{
+      userId,
+      status:String(row.status||""),
+      startedAt:row.started_at||null,
+    });
+  };
+  for(const attempt of legacyAttempts) {
+    recordAttempt(attempt,userByTelegram.get(String(attempt.telegram_id))||null);
+  }
+  for(const attempt of platformAttempts) {
+    recordAttempt(attempt,attempt.user_id?String(attempt.user_id):null);
+  }
+
+  const summaryByUser=new Map<string,{
+    attemptCount:number,
+    completedAttemptCount:number,
+    inProgressAttemptCount:number,
+    abandonedAttemptCount:number,
+    lastAttemptAt:string|null,
+  }>();
+  for(const attempt of attemptsById.values()) {
+    if(!attempt.userId) continue;
+    const summary=summaryByUser.get(attempt.userId)||{
+      attemptCount:0,completedAttemptCount:0,inProgressAttemptCount:0,
+      abandonedAttemptCount:0,lastAttemptAt:null,
+    };
+    summary.attemptCount++;
+    if(attempt.status==="completed") summary.completedAttemptCount++;
+    else if(attempt.status==="in_progress") summary.inProgressAttemptCount++;
+    else if(attempt.status==="abandoned") summary.abandonedAttemptCount++;
+    if(attempt.startedAt && (!summary.lastAttemptAt ||
+      Date.parse(attempt.startedAt)>Date.parse(summary.lastAttemptAt))) {
+      summary.lastAttemptAt=attempt.startedAt;
+    }
+    summaryByUser.set(attempt.userId,summary);
+  }
+
+  return {students:profiles.map((row:any)=>{
+    const summary=summaryByUser.get(String(row.user_id))||{
+      attemptCount:0,completedAttemptCount:0,inProgressAttemptCount:0,
+      abandonedAttemptCount:0,lastAttemptAt:null,
+    };
+    return {
+      userId:row.user_id,
+      username:row.username,
+      displayName:row.display_name,
+      levelId:row.level_id,
+      levelName:Array.isArray(row.academic_levels)?row.academic_levels[0]?.name:row.academic_levels?.name,
+      approvalStatus:row.approval_status,
+      createdAt:row.created_at,
+      lastTelegramLoginAt:row.last_telegram_login_at,
+      telegramLinked:row.telegram_id!=null,
+      attemptCount:summary.attemptCount,
+      completedAttemptCount:summary.completedAttemptCount,
+      inProgressAttemptCount:summary.inProgressAttemptCount,
+      abandonedAttemptCount:summary.abandonedAttemptCount,
+      hasAttempts:summary.attemptCount>0,
+      hasCompletedAttempt:summary.completedAttemptCount>0,
+      lastAttemptAt:summary.lastAttemptAt,
+    };
+  })};
 }
 
 async function moveStudentLevel(auth:any,p:any) {

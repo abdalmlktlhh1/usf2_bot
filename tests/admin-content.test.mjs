@@ -306,5 +306,3 @@ test('إدارة الطلاب تجمع محاولات Telegram القديمة و
   assert.match(adminHtml, /الاختبارات المكتملة/);
   assert.match(adminHtml, /studentFilter\.addEventListener\('change'/);
 });
-
-[executed on device: localhost (34d1d13a-132f-419e-9542-75c75ebab8c0)]

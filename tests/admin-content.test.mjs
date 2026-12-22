@@ -278,3 +278,31 @@ test('لوحة الإدارة توفر نسخة احتياطية للمالك و
   assert.match(adminApi, /if \(!auth\.isOwner\) fail\('تصدير النسخة الاحتياطية مخصص للمدير الرئيسي فقط\.'/);
   assert.match(adminApi, /await audit\(auth, 'export', 'content_backup'/);
 });
+
+test('إدارة الطلاب تجمع محاولات Telegram القديمة ومحاولات حسابات المنصة وتوفر فلاترها', () => {
+  const adminHtml = fs.readFileSync(new URL('../app/admin.html', import.meta.url), 'utf8');
+  const contentAdmin = fs.readFileSync(new URL('../supabase/functions/content-admin/index.ts', import.meta.url), 'utf8');
+  const listStudents = contentAdmin.slice(
+    contentAdmin.indexOf('async function listStudents'),
+    contentAdmin.indexOf('async function moveStudentLevel')
+  );
+
+  assert.match(contentAdmin, /async function pagedRows/);
+  assert.match(listStudents, /pagedRows\("student_attempts"/);
+  assert.match(listStudents, /pagedRows\("app_student_attempts"/);
+  assert.match(listStudents, /userByTelegram/);
+  assert.match(listStudents, /attemptCount/);
+  assert.match(listStudents, /completedAttemptCount/);
+  assert.match(listStudents, /inProgressAttemptCount/);
+  assert.match(listStudents, /\.range\(offset,offset\+pageSize-1\)/);
+  assert.doesNotMatch(listStudents, /\.insert\(|\.update\(|\.delete\(/);
+
+  assert.match(adminHtml, /let studentAttemptFilter = 'all'/);
+  assert.match(adminHtml, /id="studentAttemptFilter"/);
+  assert.match(adminHtml, /has_attempts/);
+  assert.match(adminHtml, /completed/);
+  assert.match(adminHtml, /in_progress/);
+  assert.match(adminHtml, /none/);
+  assert.match(adminHtml, /الاختبارات المكتملة/);
+  assert.match(adminHtml, /studentFilter\.addEventListener\('change'/);
+});

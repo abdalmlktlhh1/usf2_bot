@@ -166,6 +166,7 @@ textarea{min-height:86px;resize:vertical}
   let activePage = 'dashboard';
   let editItem = null;
   let searchValue = '';
+  let studentAttemptFilter = 'all';
   let questionPage = 1;
   let questionModelFilter = null;
   const questionPageSize = 25;
@@ -586,19 +587,57 @@ textarea{min-height:86px;resize:vertical}
   }
   function renderStudents() {
     if (!(state?.user?.isOwner || can('students.read'))) return '<div class="panel empty">لا تملك صلاحية عرض حسابات الطلاب.</div>';
-    const rows = filtered(state.students || [], (r) => [r.displayName,r.username,r.levelName].join(' '));
-    return startPage('إدارة الطلاب والحسابات','تابع حسابات الطلاب وحالة الدخول. إيقاف الحساب يمنع الدخول من Telegram والمتصفح دون حذف النتائج أو سجل التقدم.','تحديث','refresh',false) +
-      toolbar() + table(['الطالب','اسم دخول المتصفح','المستوى','طريقة الربط','الحالة','تاريخ التسجيل','الإجراء'], rows.map((r) => {
+    const allStudents = Array.isArray(state.students) ? state.students : [];
+    const countWhere = (predicate) => allStudents.filter(predicate).length;
+    const hasAttempts = (r) => Number(r.attemptCount || 0) > 0;
+    const hasCompleted = (r) => Number(r.completedAttemptCount || 0) > 0;
+    const hasInProgress = (r) => Number(r.inProgressAttemptCount || 0) > 0;
+    const filterPredicates = {
+      all: () => true,
+      has_attempts: hasAttempts,
+      completed: hasCompleted,
+      in_progress: hasInProgress,
+      none: (r) => !hasAttempts(r),
+    };
+    const selectedPredicate = filterPredicates[studentAttemptFilter] || filterPredicates.all;
+    const matching = filtered(allStudents.filter(selectedPredicate), (r) =>
+      [r.displayName,r.username,r.levelName,r.attemptCount,r.completedAttemptCount].join(' '));
+    const filterOptions = [
+      ['all','كل الحسابات (' + countWhere(() => true) + ')'],
+      ['has_attempts','لديهم محاولات (' + countWhere(hasAttempts) + ')'],
+      ['completed','أنهوا اختبارًا (' + countWhere(hasCompleted) + ')'],
+      ['in_progress','لديهم اختبار جارٍ (' + countWhere(hasInProgress) + ')'],
+      ['none','لم يختبروا (' + countWhere((r) => !hasAttempts(r)) + ')'],
+    ];
+    const filterControl = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">' +
+      '<label for="studentAttemptFilter" class="hint" style="margin:0">تصفية حسب سجل الاختبار</label>' +
+      '<select id="studentAttemptFilter" class="search" style="max-width:320px">' +
+      filterOptions.map(([value,label]) => '<option value="' + value + '"' +
+        (studentAttemptFilter === value ? ' selected' : '') + '>' + label + '</option>').join('') +
+      '</select></div>';
+    return startPage('إدارة الطلاب والحسابات','تابع حسابات الطلاب وسجل محاولاتهم. إيقاف الحساب يمنع الدخول دون حذف النتائج أو سجل التقدم.','تحديث','refresh',false) +
+      filterControl + toolbar() +
+      table(['الطالب','اسم دخول المتصفح','المستوى','المحاولات','الاختبارات المكتملة','آخر محاولة','حالة الاختبار','طريقة الربط','حالة الحساب','تاريخ التسجيل','الإجراء'], matching.map((r) => {
         const suspended = ['suspended','blocked'].includes(String(r.approvalStatus));
         const badge = suspended ? '<span class="status off">موقوف</span>' : '<span class="status">نشط</span>';
+        const attemptCount = Number(r.attemptCount || 0);
+        const completedCount = Number(r.completedAttemptCount || 0);
+        const examStatus = completedCount > 0
+          ? '<span class="status">أنهى اختبارًا</span>'
+          : attemptCount > 0
+            ? '<span class="status warn">لديه محاولات</span>'
+            : '<span class="status off">لم يختبر</span>';
         const action = state?.user?.isOwner || can('students.manage')
           ? button(suspended ? 'إعادة التفعيل' : 'إيقاف الحساب','toggleStudent',r.userId,suspended?'secondary':'danger')
           : '—';
         return '<tr><td><b>' + escapeHtml(r.displayName || 'طالب') + '</b></td><td dir="ltr">' + escapeHtml(r.username || '—') +
-          '</td><td>' + escapeHtml(r.levelName || 'لم يحدد') + '</td><td>' + (r.telegramLinked ? 'مرتبط بتيليجرام' : 'حساب متصفح') +
+          '</td><td>' + escapeHtml(r.levelName || 'لم يحدد') + '</td><td>' + escapeHtml(attemptCount.toLocaleString('ar-YE')) +
+          '</td><td>' + escapeHtml(completedCount.toLocaleString('ar-YE')) + '</td><td>' +
+          escapeHtml(r.lastAttemptAt ? new Date(r.lastAttemptAt).toLocaleDateString('ar-YE') : '—') +
+          '</td><td>' + examStatus + '</td><td>' + (r.telegramLinked ? 'مرتبط بتيليجرام' : 'حساب متصفح') +
           '</td><td>' + badge + '</td><td>' + escapeHtml(r.createdAt ? new Date(r.createdAt).toLocaleDateString('ar-YE') : '—') +
           '</td><td><div class="row-actions">' + action + '</div></td></tr>';
-      }), 'لا توجد حسابات طلاب مسجلة بعد.');
+      }), 'لا توجد حسابات تطابق عامل التصفية الحالي.');
   }
   function renderLogs() {
     const rows = filtered(state.logs || [], (r) => r.action + ' ' + r.entityType + ' ' + r.actorName + ' ' + r.actorId);
@@ -624,6 +663,11 @@ textarea{min-height:86px;resize:vertical}
         return;
       }
       const pos=search.selectionStart; render(); const next=$('listSearch'); next?.focus(); next?.setSelectionRange(pos,pos);
+    });
+    const studentFilter = $('studentAttemptFilter');
+    if (studentFilter) studentFilter.addEventListener('change', () => {
+      studentAttemptFilter = studentFilter.value;
+      render();
     });
   }
   async function loadQuestionsPage(resetPage = false) {

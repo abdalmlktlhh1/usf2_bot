@@ -150,6 +150,11 @@ body{background:radial-gradient(ellipse at 8% 3%,rgba(202,219,255,.55),transpare
 .developer-credit:hover .developer-rule{width:100%;max-width:100%}
 .developer-credit--compact{margin:0 auto;padding:11px 16px}
 .developer-credit--compact .developer-mark{width:29px;height:29px;flex-basis:29px;border-radius:10px}
+.supervision-divider{flex-basis:100%;width:42px;max-width:42px;height:1px;margin:5px auto 2px;background:linear-gradient(90deg,transparent,#c69445,transparent)}
+.supervision-label{flex-basis:100%;margin-top:1px;color:#8a744e;font-size:.78rem;font-weight:800}
+.supervision-role{flex-basis:100%;color:#526b60;font-size:.84rem;font-weight:700}
+.supervision-name{flex-basis:100%;color:#174c3d;font-size:.98rem;font-weight:900}
+
 @keyframes developerEnter{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}
 @keyframes developerShimmer{0%,68%,100%{transform:translateX(0) skewX(-20deg);opacity:0}76%{opacity:.8}90%{transform:translateX(430%) skewX(-20deg);opacity:0}}
 @keyframes developerRuleFlow{0%,100%{background-position:0 0}50%{background-position:100% 0}}
@@ -695,7 +700,7 @@ body.quiz-active .wrap{width:min(100%,860px);padding:12px 18px calc(112px + env(
     </section>
     <section id="resultScreen" class="result-screen hidden" aria-labelledby="resultHeading" aria-live="polite"></section>
   </main>
-  <footer class="footer developer-credit" aria-label="برمجة وتطوير عبدالملك الدعيس"><span class="developer-mark" aria-hidden="true">✦</span><span class="developer-label">برمجة وتطوير</span><strong class="developer-name">عبدالملك الدعيس</strong><span class="developer-rule" aria-hidden="true"></span></footer>
+  <footer class="footer developer-credit" aria-label="برمجة وتطوير عبدالملك الدعيس، إشراف ومراجعة معمر غمدان المخلافي"><span class="developer-mark" aria-hidden="true">✦</span><span class="developer-label">برمجة وتطوير</span><strong class="developer-name">عبدالملك الدعيس</strong><span class="developer-rule" aria-hidden="true"></span><span class="supervision-divider" aria-hidden="true"></span><span class="supervision-label">إشراف ومراجعة</span><strong class="supervision-role">مسؤول اللجنة العلمية بالكلية</strong><strong class="supervision-name">معمر غمدان المخلافي</strong></footer>
 </div>
 <section id="maintenanceScreen" class="maintenance-screen hidden" role="status" aria-live="polite"><div class="maintenance-card"><div class="maintenance-symbol" aria-hidden="true">🛠️</div><p class="eyebrow" style="color:#315ed1;font-weight:800">إحسان · منصة العلم والإتقان</p><h1>الموقع تحت الصيانة</h1><p id="maintenanceMessage">نعمل على تحسين المنصة وتطوير تجربتكم. سنعود إليكم قريبًا.</p><div class="maintenance-progress" aria-hidden="true"></div></div></section>
 <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>

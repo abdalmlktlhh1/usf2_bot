@@ -3,7 +3,7 @@ import { asc, eq } from 'sdk/db';
 import { botMenuItems } from '../schema.js';
 import { getAdminContext } from './adminAccess.js';
 
-const MINI_APP_URL = 'https://app8964547541.tgcloud.ai/?v=20261030-ehsan-ui-final3';
+const MINI_APP_URL = 'https://app8964547541.tgcloud.ai/?v=20261228-archive-sync-60s';
 const ADMIN_APP_URL = 'https://app8964547541.tgcloud.ai/admin?v=20261228-account-pages-50-catalog-refresh';
 const VALID_TYPES = new Set(['submenu', 'web_app', 'url', 'command', 'message', 'catalog']);
 const VALID_COMMANDS = new Set(['quiz', 'help', 'about', 'home']);

@@ -2903,20 +2903,27 @@ async function syncCatalogChanges(cached) {
     let changed = false;
     for (let page = 0; page < 100; page += 1) {
       const delta = await fetchSupabaseCatalogDelta(cursor);
+      const nextCursor = String(delta.cursor ?? cursor);
+      if (!/^\d+$/.test(nextCursor)) throw new Error('استجابة تحديثات الفهرس غير صالحة.');
+
+      // The server requests a full refresh when its catalog version changed.
+      // Never advance the cached cursor while keeping the previous catalog payload.
+      if (delta.reloadRequired === true) {
+        return { payload, cursor, changed: false, reloadRequired: true };
+      }
+
       const changes = Array.isArray(delta.changes) ? delta.changes : [];
       if (changes.length) {
         payload = mergeCatalogChanges(payload, changes);
         changed = true;
       }
-      const nextCursor = String(delta.cursor ?? cursor);
-      if (!/^\d+$/.test(nextCursor)) throw new Error('استجابة تحديثات الفهرس غير صالحة.');
       const progressed = nextCursor !== cursor;
       cursor = nextCursor;
       await writeCatalogCache({ payload, cursor, savedAt: Date.now() }, cacheKey);
       if (!delta.hasMore) break;
       if (!progressed || page === 99) throw new Error('المزامنة لم تكتمل؛ ستُستأنف عند تحديث الصفحة.');
     }
-    return { payload, cursor, changed };
+    return { payload, cursor, changed, reloadRequired: false };
   })().finally(() => { catalogSyncPromise = null; });
   return catalogSyncPromise;
 }
@@ -2941,9 +2948,20 @@ async function loadCatalogFromSupabase({ forceRefresh = false } = {}) {
     applyCatalogResult(cached.payload);
     try {
       const synced = await syncCatalogChanges({ ...cached, cursor: cachedCursor });
-      if (synced.changed) applyCatalogResult(synced.payload);
+      if (synced.reloadRequired) {
+        // A catalog-version change requires a fresh server snapshot. This removes
+        // archived subjects, courses and their models from old device caches.
+        const fresh = await fetchSupabaseCatalog();
+        const freshCursor = String(fresh.syncCursor ?? '');
+        if (!/^\d+$/.test(freshCursor)) throw new Error('استجابة الفهرس لا تحتوي مؤشر مزامنة صالحًا.');
+        applyCatalogResult(fresh);
+        void writeCatalogCache({ payload: fresh, cursor: freshCursor, savedAt: Date.now() })
+          .catch((cacheError) => console.warn('تعذر تحديث النسخة المحلية للفهرس:', cacheError));
+      } else if (synced.changed) {
+        applyCatalogResult(synced.payload);
+      }
     } catch (error) {
-      // Keep usable local data when offline; the next page refresh retries the delta.
+      // Keep usable local data offline, without recording a newer cursor for stale content.
       console.warn('تعذر مزامنة تغييرات الفهرس؛ استُبقيت النسخة المحلية:', error);
     }
     return;

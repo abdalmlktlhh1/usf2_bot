@@ -18,15 +18,19 @@ test('student directory filters by exam history, not account approval state', ()
   assert.match(admin, /\['none','لم يختبروا/);
 });
 
-test('exam-history filter is wired and student directory loads every page', () => {
+test('exam-history filter remains wired while the student directory loads one 50-account page at a time', () => {
   assert.match(admin, /target\?\.id === 'studentExamFilter'/);
-  assert.match(admin, /while \(hasMore && page <= 100\)/);
-  assert.match(admin, /unique\.size !== total/);
-  assert.match(admin, /state\.studentsLoading/);
-  assert.match(contentAdmin, /return \{students,page,pageSize,total,hasMore:students\.length===pageSize\}/);
+  assert.match(admin, /const pageSize = 50/);
+  assert.match(admin, /await studentDirectoryApi\(\{ page, pageSize \}\)/);
+  assert.doesNotMatch(admin, /while \(hasMore && page <= 100\)/);
+  assert.match(admin, /state\.studentTotal/);
+  assert.match(admin, /data-action="studentPagePrev"/);
+  assert.match(admin, /data-action="studentPageNext"/);
+  assert.match(contentAdmin, /return \{students,page,pageSize,total,hasMore:offset\+students\.length<total\}/);
+  assert.match(directory, /Math\.min\(50/);
 });
 
 test('admin bot button uses a fresh URL and directory endpoint is owner-only', () => {
-  assert.match(botMenu, /admin\?v=20261222-student-exam-filter-v2/);
+  assert.match(botMenu, /admin\?v=20261228-account-pages-50-catalog-refresh/);
   assert.match(directory, /telegramId !== OWNER_ID/);
 });

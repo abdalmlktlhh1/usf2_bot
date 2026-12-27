@@ -528,7 +528,7 @@ async function listStudents(auth:any,p:any={}) {
   requirePermission(auth, "students.read");
   // حمّل قائمة الطلاب بصفحات صغيرة حتى لا يتجاوز الرد حدود جسر Telegram Serverless.
   const page=Math.max(1,Math.min(1000,Math.floor(Number(p?.page)||1)));
-  const pageSize=Math.max(25,Math.min(100,Math.floor(Number(p?.pageSize)||80)));
+  const pageSize=Math.max(1,Math.min(50,Math.floor(Number(p?.pageSize)||50)));
   const offset=(page-1)*pageSize;
   const {data:profiles,error,count}=await supabase.from("app_student_profiles")
     .select("user_id,username,display_name,level_id,approval_status,role,created_at,updated_at,last_telegram_login_at,telegram_id,telegram_username,telegram_first_name,telegram_last_name,academic_levels(name)",{count:"exact"})
@@ -601,7 +601,7 @@ async function listStudents(auth:any,p:any={}) {
     };
   });
   const total=Number(count)||0;
-  return {students,page,pageSize,total,hasMore:students.length===pageSize};
+  return {students,page,pageSize,total,hasMore:offset+students.length<total};
 }
 
 async function moveStudentLevel(auth:any,p:any) {

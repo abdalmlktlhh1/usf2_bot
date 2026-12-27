@@ -9,7 +9,7 @@ export default async function (input = {}, ctx) {
     throw new EndpointError('عرض سجل حسابات الطلاب مخصص للمدير الرئيسي.', { code: 'FORBIDDEN' });
   }
   const page = Math.max(1, Math.min(1000, Math.floor(Number(input?.page) || 1)));
-  const pageSize = Math.max(25, Math.min(100, Math.floor(Number(input?.pageSize) || 80)));
+  const pageSize = Math.max(1, Math.min(50, Math.floor(Number(input?.pageSize) || 50)));
   return await supabaseContentRequest('listStudents', { page, pageSize }, {
     telegramId, isOwner: true, permissions: ['*'], scopeCourseIds: ['*'],
   });

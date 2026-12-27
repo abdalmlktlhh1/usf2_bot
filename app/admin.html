@@ -580,38 +580,23 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
     });
   }
 
-  async function loadStudentDirectory() {
-    const pageSize = 100;
-    const unique = new Map();
-    let page = 1;
-    let expectedTotal = null;
-    let hasMore = true;
-    // The Telegram Serverless bridge processes page callbacks reliably in sequence.
-    // Continue from the server's hasMore flag, never infer completion from page one.
-    while (hasMore && page <= 100) {
-      const result = await studentDirectoryApi({ page, pageSize });
-      const batch = Array.isArray(result.students) ? result.students : null;
-      if (!batch || Number(result.page) !== page) {
-        throw new Error('أعاد الخادم صفحة غير مكتملة من سجل الطلاب. أعد المحاولة.');
-      }
-      const reportedTotal = Number(result.total);
-      if (expectedTotal === null) expectedTotal = Number.isFinite(reportedTotal) ? reportedTotal : null;
-      else if (Number.isFinite(reportedTotal) && reportedTotal !== expectedTotal) {
-        throw new Error('تغير عدد الحسابات أثناء التحميل. أعد تحديث القائمة.');
-      }
-      for (const row of batch) if (row?.userId) unique.set(String(row.userId), row);
-      hasMore = result.hasMore === true;
-      if (hasMore && batch.length !== pageSize) {
-        throw new Error('أشار الخادم إلى وجود صفحات إضافية لكن الصفحة الحالية غير مكتملة.');
-      }
-      page++;
+  async function loadStudentDirectory(requestedPage = 1) {
+    const pageSize = 50;
+    const page = Math.max(1, Math.floor(Number(requestedPage) || 1));
+    const result = await studentDirectoryApi({ page, pageSize });
+    const students = Array.isArray(result.students) ? result.students : null;
+    if (!students || Number(result.page) !== page || students.length > pageSize) {
+      throw new Error('أعاد الخادم صفحة غير صالحة من سجل الطلاب. أعد المحاولة.');
     }
-    if (hasMore) throw new Error('تجاوز تحميل سجل الطلاب الحد الآمن للصفحات.');
-    const total = expectedTotal === null ? unique.size : expectedTotal;
-    if (unique.size !== total) {
-      throw new Error('لم يكتمل تحميل جميع حسابات الطلاب (' + unique.size + ' من ' + total + '). أعد المحاولة.');
-    }
-    return { students: [...unique.values()], total };
+    const total = Math.max(0, Number(result.total) || 0);
+    return {
+      students,
+      total,
+      page,
+      pageSize,
+      hasMore: result.hasMore === true,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
   }
   async function migrationApi(action, payload = {}) {
     const app = await waitForTelegramServerless();
@@ -771,7 +756,13 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
       ]);
       if (!state) return;
       state.visitorAnalytics = analytics;
-      if (studentResult) { state.students = Array.isArray(studentResult.students) ? studentResult.students : []; state.studentsLoaded = true; }
+      if (studentResult) {
+        state.students = Array.isArray(studentResult.students) ? studentResult.students : [];
+        state.studentTotal = Number(studentResult.total) || 0;
+        state.studentPage = Number(studentResult.page) || 1;
+        state.studentPageSize = Number(studentResult.pageSize) || 50;
+        state.studentsLoaded = true;
+      }
       state.stats = {
         ...(state.stats || {}),
         totalVisitors: analytics.totalVisitors ?? state.stats?.totalVisitors,
@@ -1033,8 +1024,14 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
   }
   function renderStudents() {
     if (!(state?.user?.isOwner || can('students.read'))) return '<div class="panel empty">لا تملك صلاحية عرض حسابات الطلاب.</div>';
-    if (state.studentsLoading) return startPage('إدارة الحسابات','جارٍ تحميل سجل الطلاب الكامل ومحاولات الاختبار من جميع الصفحات…','','',false) + '<div class="panel empty">جارٍ تحميل جميع حسابات الطلاب والتحقق من اكتمال السجل. لا تغلق الصفحة.</div>';
+    if (state.studentsLoading) return startPage('إدارة الحسابات','تحميل صفحة الحسابات المطلوبة…','','',false) + '<div class="panel empty">جارٍ تحميل 50 حسابًا فقط لهذه الصفحة، مع الاحتفاظ بالعدد الكلي المحسوب من قاعدة البيانات.</div>';
     const all = state.students || [];
+    const total = Math.max(0, Number(state.studentTotal ?? all.length) || 0);
+    const page = Math.max(1, Number(state.studentPage) || 1);
+    const pageSize = Math.max(1, Number(state.studentPageSize) || 50);
+    const pageCount = Math.max(1, Math.ceil(total / pageSize));
+    const pageStart = total ? ((page - 1) * pageSize) + 1 : 0;
+    const pageEnd = Math.min(page * pageSize, total);
     const count = (status) => all.filter((row) => String(row.approvalStatus) === status).length;
     const activeCount = count('approved');
     const suspendedCount = count('suspended') + count('blocked');
@@ -1059,11 +1056,11 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
       return '<span class="status' + tone + '">' + statusLabel(value) + '</span>';
     };
     const examFilterOptions = [
-      ['all','كل حالات الاختبار (' + all.length + ')'],
-      ['has_attempts','لديهم محاولات (' + all.filter(hasAttempts).length + ')'],
-      ['completed','أنهوا اختبارًا (' + all.filter(hasCompletedAttempts).length + ')'],
-      ['in_progress','لديهم اختبار جارٍ (' + all.filter(hasInProgressAttempts).length + ')'],
-      ['none','لم يختبروا (' + all.filter((r) => !hasAttempts(r)).length + ')']
+      ['all','كل حالات الاختبار في الصفحة (' + all.length + ')'],
+      ['has_attempts','لديهم محاولات في الصفحة (' + all.filter(hasAttempts).length + ')'],
+      ['completed','أنهوا اختبارًا في الصفحة (' + all.filter(hasCompletedAttempts).length + ')'],
+      ['in_progress','لديهم اختبار جارٍ في الصفحة (' + all.filter(hasInProgressAttempts).length + ')'],
+      ['none','لم يختبروا في الصفحة (' + all.filter((r) => !hasAttempts(r)).length + ')']
     ];
     const filters = '<div class="student-admin-filters"><label>تصفية حسب سجل الاختبارات<select id="studentExamFilter">' +
       examFilterOptions.map(([v,l]) => '<option value="' + v + '"' + (studentExamFilter === v ? ' selected' : '') + '>' + l + '</option>').join('') +
@@ -1071,7 +1068,7 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
       (state.levels || []).map((level) => '<option value="' + escapeHtml(level.id) + '"' + (String(studentLevelFilter) === String(level.id) ? ' selected' : '') + '>' + escapeHtml(level.name) + '</option>').join('') +
       '</select></label></div>';
     const metrics = '<div class="stats student-admin-stats">' +
-      [['إجمالي الحسابات',all.length],['حسابات نشطة',activeCount],['حسابات موقوفة',suspendedCount],['مرفوضة إداريًا',rejectedCount],['لديهم محاولات',studentsWithAttempts],['أنهوا اختبارًا',studentsWithCompletedAttempts]].map(([label,value]) =>
+      [['إجمالي الطلاب',total],['حسابات الصفحة الحالية',all.length],['نشطة في الصفحة',activeCount],['موقوفة في الصفحة',suspendedCount],['لديها محاولات في الصفحة',studentsWithAttempts],['أنهت اختبارًا في الصفحة',studentsWithCompletedAttempts]].map(([label,value]) =>
         '<div class="stat"><span>' + label + '</span><strong>' + escapeHtml(value) + '</strong></div>').join('') + '</div>';
 
     const editor = state.studentEditor ? '<section class="panel student-detail-panel"><div class="student-detail-head"><div><h3>تعديل بيانات الطالب</h3><p class="hint">اسم المستخدم بصيغة law متبوعة بأرقام.</p></div><button class="btn light small" data-action="clearStudentEditor">إغلاق</button></div>' +
@@ -1129,10 +1126,14 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
         '</div>' + actionHtml + '</article>';
     }).join('');
 
-    return startPage('إدارة الحسابات','سجل منظم لملفات الطلاب وحالاتها وربط Telegram ومحاولات الاختبار. تغيير مستوى الطالب متاح له من حسابه مباشرة.','تحديث','refresh',false) +
-      metrics + toolbar() + filters + editor + detailPanel +
-      '<section class="panel student-account-list"><div class="student-detail-head"><div><h3>سجل الحسابات</h3><p class="hint">عدد الحسابات المعروضة: ' + rows.length + ' من ' + all.length + '</p></div></div>' +
-      (accountCards ? '<div class="student-account-grid">' + accountCards + '</div>' : '<div class="panel empty">لا توجد حسابات تطابق عوامل التصفية.</div>') + '</section>';
+    const pagination = '<div class="row-actions student-account-pagination" style="justify-content:space-between;align-items:center;margin:12px 0">' +
+      '<span class="hint">الصفحة ' + page + ' من ' + pageCount + ' · الحسابات ' + pageStart + '–' + pageEnd + ' من ' + total + ' · البحث والتصفية ضمن الصفحة الحالية</span>' +
+      '<div class="row-actions"><button class="btn small light" data-action="studentPagePrev"' + (page <= 1 ? ' disabled' : '') + '>السابق</button>' +
+      '<button class="btn small secondary" data-action="studentPageNext"' + (page >= pageCount ? ' disabled' : '') + '>التالي</button></div></div>';
+    return startPage('إدارة الحسابات','يعرض السجل 50 حسابًا في كل صفحة، ويحسب إجمالي الطلاب من قاعدة البيانات دون تحميل جميع الحسابات.','تحديث','refresh',false) +
+      metrics + toolbar() + filters + editor + detailPanel + pagination +
+      '<section class="panel student-account-list"><div class="student-detail-head"><div><h3>سجل الحسابات</h3><p class="hint">الحسابات المعروضة بعد التصفية: ' + rows.length + ' من ' + all.length + ' في هذه الصفحة · الإجمالي الكلي: ' + total + '</p></div></div>' +
+      (accountCards ? '<div class="student-account-grid">' + accountCards + '</div>' : '<div class="panel empty">لا توجد حسابات تطابق عوامل التصفية في هذه الصفحة.</div>') + '</section>' + pagination;
   }
 
   function notificationDate(value) {
@@ -1607,12 +1608,20 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
     if (!state) return;
     if (page === 'students') {
       if (!(state.user?.isOwner || state.permissions?.includes('*') || state.permissions?.includes('students.read'))) return;
-      if (state) { state.studentsLoading = true; state.students = []; render(); }
+      if (state) { state.studentsLoading = true; render(); }
       try {
-        const value = await loadStudentDirectory();
-        if (state) { state.students = Array.isArray(value.students) ? value.students : []; state.studentsLoaded = true; state.studentsLoading = false; }
+        const requestedPage = Math.max(1, Number(state.studentPage) || 1);
+        const value = await loadStudentDirectory(requestedPage);
+        if (state) {
+          state.students = Array.isArray(value.students) ? value.students : [];
+          state.studentTotal = Number(value.total) || 0;
+          state.studentPage = Number(value.page) || 1;
+          state.studentPageSize = Number(value.pageSize) || 50;
+          state.studentsLoaded = true;
+          state.studentsLoading = false;
+        }
       } catch (error) {
-        if (state) { state.students = []; state.studentsLoaded = false; state.studentsLoading = false; render(); }
+        if (state) { state.studentsLoaded = false; state.studentsLoading = false; render(); }
         throw error;
       }
       return;
@@ -2345,6 +2354,29 @@ html,body{min-height:100%;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scr
     }
     const btn=event.target.closest('[data-action]');if(!btn)return;
     const action=btn.dataset.action;const id=btn.dataset.id;
+    if (action === 'studentPagePrev' || action === 'studentPageNext') {
+      if (!state || state.studentsLoading) return;
+      const currentPage = Math.max(1, Number(state.studentPage) || 1);
+      const totalPages = Math.max(1, Math.ceil((Number(state.studentTotal) || 0) / (Number(state.studentPageSize) || 50)));
+      const nextPage = action === 'studentPageNext' ? currentPage + 1 : currentPage - 1;
+      if (nextPage < 1 || nextPage > totalPages) return;
+      state.studentsLoading = true;
+      render();
+      try {
+        const value = await loadStudentDirectory(nextPage);
+        if (!state) return;
+        state.students = Array.isArray(value.students) ? value.students : [];
+        state.studentTotal = Number(value.total) || 0;
+        state.studentPage = Number(value.page) || nextPage;
+        state.studentPageSize = Number(value.pageSize) || 50;
+        state.studentsLoaded = true;
+      } catch (error) {
+        showNotice(error.message || 'تعذر تحميل صفحة الحسابات.');
+      } finally {
+        if (state) { state.studentsLoading = false; render(); }
+      }
+      return;
+    }
     if (action === 'databaseResources') {
       if (!state?.user?.isOwner) { showNotice('تفاصيل الموارد مخصصة للمالك الرئيسي.'); return; }
       btn.disabled = true;
